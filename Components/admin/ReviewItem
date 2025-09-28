@@ -1,0 +1,252 @@
+
+import React, { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Resume } from "@/entities/Resume";
+import { CheckCircle2, XCircle, FileText, Building2, User, Code, AlertTriangle, Eye, Save, Plus } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+
+// A small component for editable tags
+const EditableTag = ({ text, onUpdate, onDelete, className }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [value, setValue] = useState(text);
+
+  const handleSave = () => {
+    if (value && value !== text) {
+      onUpdate(value);
+    }
+    setIsEditing(false);
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter') handleSave();
+    if (e.key === 'Escape') {
+      setValue(text);
+      setIsEditing(false);
+    }
+  };
+
+  if (isEditing) {
+    return (
+      <Input
+        type="text"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={handleSave}
+        onKeyDown={handleKeyDown}
+        autoFocus
+        className="h-7"
+      />
+    );
+  }
+
+  return (
+    <Badge
+      onDoubleClick={() => setIsEditing(true)}
+      className={cn(
+        "text-sm font-bold border-2 border-black relative group pr-6",
+        className
+      )}
+    >
+      {text}
+      <button
+        onClick={onDelete}
+        className="absolute right-0 top-0 bottom-0 w-5 flex items-center justify-center 
+                   opacity-50 group-hover:opacity-100 hover:bg-black/20 rounded-r-sm"
+      >
+        <XCircle className="w-3 h-3" />
+      </button>
+    </Badge>
+  );
+};
+
+// Main Review Item Component
+export default function ReviewItem({ resume, onReviewComplete, onUpdate }) {
+  const [editableResume, setEditableResume] = useState(resume);
+  const [isSaving, setIsSaving] = useState(false);
+  const [newValues, setNewValues] = useState({ companies: "", roles: "", skills: "" });
+
+  const handleFieldUpdate = (field, index, newValue) => {
+    const updatedValues = [...editableResume[field]];
+    updatedValues[index] = newValue;
+    setEditableResume({ ...editableResume, [field]: updatedValues });
+  };
+
+  const handleFieldDelete = (field, index) => {
+    const updatedValues = [...editableResume[field]];
+    updatedValues.splice(index, 1);
+    setEditableResume({ ...editableResume, [field]: updatedValues });
+  };
+
+  const handleFieldAdd = (field) => {
+    const valueToAdd = newValues[field].trim();
+    if (valueToAdd) {
+      const updatedValues = [...(editableResume[field] || []), valueToAdd];
+      setEditableResume({ ...editableResume, [field]: updatedValues });
+      setNewValues({ ...newValues, [field]: "" });
+    }
+  };
+
+  const handleNewValueChange = (field, value) => {
+    setNewValues({ ...newValues, [field]: value });
+  };
+
+  const handleSaveChanges = async () => {
+    setIsSaving(true);
+    try {
+      const updated = await Resume.update(resume.id, {
+        companies: editableResume.companies,
+        roles: editableResume.roles,
+        skills: editableResume.skills,
+      });
+      onUpdate(updated); // Update parent state
+    } catch (error) {
+      console.error("Failed to save changes:", error);
+      alert("Failed to save changes. See console for details.");
+    }
+    setIsSaving(false);
+  };
+
+  const handleReview = async (status) => {
+    setIsSaving(true);
+    try {
+      // First, save any pending changes
+      await Resume.update(resume.id, {
+        companies: editableResume.companies,
+        roles: editableResume.roles,
+        skills: editableResume.skills,
+        status: status,
+      });
+      // Then, notify parent to remove it from the queue
+      onReviewComplete(resume.id);
+    } catch (error) {
+      console.error(`Failed to ${status} resume:`, error);
+      alert(`Failed to ${status} resume. See console for details.`);
+    }
+    setIsSaving(false);
+  };
+  
+  const renderTagGroup = (field, icon, placeholder, colorClass) => (
+    <div>
+      <div className="flex items-center gap-2 mb-2">
+        {icon}
+        <span className="font-black text-sm uppercase">{field}:</span>
+      </div>
+      <div className="flex flex-wrap gap-2 items-center">
+        {(editableResume[field] || []).map((item, index) => (
+          <EditableTag
+            key={`${field}-${index}-${item}`}
+            text={item}
+            onUpdate={(newValue) => handleFieldUpdate(field, index, newValue)}
+            onDelete={() => handleFieldDelete(field, index)}
+            className={colorClass}
+          />
+        ))}
+        <div className="flex gap-1 items-center">
+          <Input
+            placeholder={placeholder}
+            value={newValues[field]}
+            onChange={(e) => handleNewValueChange(field, e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleFieldAdd(field)}
+            className="h-7 w-32"
+          />
+          <Button size="icon" className="h-7 w-7" onClick={() => handleFieldAdd(field)}>
+            <Plus className="w-4 h-4" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="border-4 border-black bg-yellow-50 p-6 transform hover:-rotate-1 transition-transform">
+      <div className="flex flex-col gap-4">
+        {/* Header */}
+        <div className="flex items-center gap-3">
+          <FileText className="w-6 h-6 text-blue-500" />
+          <h4 className="font-black text-xl">{resume.filename}</h4>
+          <Badge className="bg-orange-100 text-orange-800 border-2 border-black font-bold">
+            {resume.word_count} WORDS
+          </Badge>
+        </div>
+        
+        {/* Editable Fields */}
+        <div className="space-y-4">
+          {renderTagGroup("companies", <Building2 className="w-4 h-4" />, "Add company...", "bg-blue-100 text-blue-800")}
+          {renderTagGroup("roles", <User className="w-4 h-4" />, "Add role...", "bg-green-100 text-green-800")}
+          {renderTagGroup("skills", <Code className="w-4 h-4" />, "Add skill...", "bg-purple-100 text-purple-800")}
+        </div>
+
+        {/* Flags */}
+        {resume.flags?.length > 0 && (
+          <div className="mt-4 pt-4 border-t-4 border-dashed border-red-500">
+            <h5 className="font-black text-red-600 mb-2 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5" />
+              THINGS TO WATCH!
+            </h5>
+            <div className="flex flex-wrap gap-2">
+              {resume.flags.map((flag, index) => (
+                <Badge key={index} className="bg-red-100 text-red-800 border-2 border-black font-bold text-xs whitespace-normal">
+                  {flag}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Actions */}
+        <div className="flex flex-wrap gap-3 items-center justify-between mt-4">
+          <div className="flex gap-3">
+             <Dialog>
+              <DialogTrigger asChild>
+                <Button variant="outline" className="font-black border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]">
+                  <Eye className="w-5 h-5 mr-2" />
+                  VIEW PDF
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-w-4xl h-[90vh] p-0">
+                <DialogHeader className="p-4 border-b">
+                  <DialogTitle>{resume.filename}</DialogTitle>
+                </DialogHeader>
+                <div className="bg-orange-100 p-3 flex items-center gap-2 text-sm font-bold border-b">
+                    <AlertTriangle className="w-5 h-5 text-orange-600"/>
+                    Privacy Notice: This is the original, unredacted file. Handle with care.
+                </div>
+                <iframe src={resume.file_url} className="w-full h-full" title="Resume Preview"/>
+              </DialogContent>
+            </Dialog>
+
+            <Button
+              onClick={handleSaveChanges}
+              disabled={isSaving}
+              className="bg-blue-500 hover:bg-blue-600 text-white font-black border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]"
+            >
+              <Save className="w-5 h-5 mr-2" />
+              {isSaving ? "SAVING..." : "SAVE CHANGES"}
+            </Button>
+          </div>
+          <div className="flex gap-3">
+            <Button
+              onClick={() => handleReview("approved")}
+              disabled={isSaving}
+              className="bg-green-500 hover:bg-green-600 text-white font-black border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]"
+            >
+              <CheckCircle2 className="w-5 h-5 mr-2" />
+              APPROVE
+            </Button>
+            <Button
+              onClick={() => handleReview("rejected")}
+              disabled={isSaving}
+              className="bg-red-500 hover:bg-red-600 text-white font-black border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]"
+            >
+              <XCircle className="w-5 h-5 mr-2" />
+              REJECT
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

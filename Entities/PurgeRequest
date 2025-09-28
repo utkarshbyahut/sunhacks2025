@@ -1,0 +1,32 @@
+{
+  "name": "PurgeRequest",
+  "type": "object",
+  "properties": {
+    "filename": {
+      "type": "string",
+      "description": "Original filename of the resume submitted for purging."
+    },
+    "file_url": {
+      "type": "string",
+      "description": "URL to the uploaded PDF file for verification."
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected"
+      ],
+      "default": "pending",
+      "description": "The status of the purge request."
+    },
+    "notes": {
+      "type": "string",
+      "description": "Admin notes regarding the decision."
+    }
+  },
+  "required": [
+    "filename",
+    "file_url"
+  ]
+}

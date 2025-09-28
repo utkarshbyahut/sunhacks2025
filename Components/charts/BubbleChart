@@ -1,0 +1,446 @@
+
+import React, { useState, useEffect, useCallback } from "react";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Aggregate } from "@/entities/Aggregate";
+import { Building2, Users, Code, ChevronRight, Filter, RefreshCw, Zap, Search } from "lucide-react";
+import { InvokeLLM } from "@/integrations/Core";
+import ReactMarkdown from 'react-markdown';
+
+export default function BubbleChart({ refreshTrigger, onCompanySelect }) {
+  const [aggregateData, setAggregateData] = useState(null);
+  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [selectedRole, setSelectedRole] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+
+  const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+  const loadAggregateData = useCallback(async (retryCount = 0) => {
+    if (retryCount === 0) setLoading(true);
+    setError(null);
+    setSummary(null); // Clear summary on refresh
+
+    try {
+      const aggregates = await Aggregate.filter({ is_current: true }, "-created_date");
+      const current = aggregates?.[0] || null;
+      console.log("Loading aggregate data:", current);
+      setAggregateData(current);
+    } catch (e) {
+      console.error("Failed to load aggregate data:", e);
+      
+      const errorMessage = e.message?.toLowerCase() || "";
+      const isRetryable = errorMessage.includes('429') || 
+                          errorMessage.includes('rate limit') || 
+                          errorMessage.includes('timeout') || 
+                          errorMessage.includes('500') || 
+                          errorMessage.includes('504') ||
+                          errorMessage.includes('544');
+
+      if (isRetryable && retryCount < 5) {
+        const delay = Math.min(Math.pow(2, retryCount) * 1000, 30000);
+        console.log(`Retryable error detected, retrying in ${delay}ms... (attempt ${retryCount + 1}/5)`);
+        await sleep(delay);
+        return loadAggregateData(retryCount + 1);
+      } else if (isRetryable) {
+          setError("The system is experiencing high load. Please wait a few minutes and refresh the page.");
+      } else {
+        setError("Failed to load data. Please try again later.");
+      }
+
+      setAggregateData(null);
+    }
+    setLoading(false);
+  }, []);
+
+  // Load data only once on mount and when refreshTrigger changes
+  useEffect(() => {
+    loadAggregateData();
+  }, [refreshTrigger, loadAggregateData]); // Include loadAggregateData in dependency array
+
+  // Simple company selection handler - no API calls
+  const handleCompanyClick = (company) => {
+    setSelectedCompany(company);
+    setSelectedRole(null);
+    setSummary(null); // Clear summary when company changes
+    if (onCompanySelect) {
+      onCompanySelect(company);
+    }
+  };
+
+  const getBubbleSize = (count, maxCount) => {
+    const minSize = 80;
+    const maxSize = 200;
+    return minSize + (maxSize - minSize) * (count / (maxCount || 1));
+  };
+
+  const getBubbleColor = (index) => {
+    const colors = ["bg-blue-500", "bg-red-500", "bg-green-500", "bg-purple-500", "bg-yellow-500"];
+    return colors[index % colors.length];
+  };
+
+  const roleSkills = (company, role) => {
+    if (!role) return company.top_skills || [];
+    const map = company.role_skills || {};
+    return map[role] || [];
+  };
+
+  const handleSummarizeRole = async () => {
+    if (!selectedCompany) return;
+
+    setIsSummarizing(true);
+    setSummary(null);
+
+    const roleToSummarize = selectedRole || (selectedCompany.roles?.[0]?.title) || "Software Engineer";
+    const skillsForRole = roleSkills(selectedCompany, selectedRole);
+
+    const prompt = `
+      You are a helpful career advisor analyzing anonymous resume data. Generate a concise, actionable summary for someone applying for the role of "${roleToSummarize}" at "${selectedCompany.name}".
+
+      Data available:
+      - Company: ${selectedCompany.name}
+      - Role: ${roleToSummarize}
+      - Top skills for this role: ${skillsForRole.map(s => `${s.skill} (${s.count} mentions)`).join(', ') || "Not available"}
+      - Other roles at company: ${(selectedCompany.roles || []).map(r => r.title).join(', ')}
+      - Sample projects: ${(selectedCompany.sample_projects || []).map(p => `"${p}"`).join(', ')}
+
+      Provide exactly 2 concise paragraphs:
+
+      **Skills Focus:** What specific skills and technologies should they highlight on their resume for this role at this company?
+
+      **Project Experience:** What type of project experience seems valued based on the sample projects?
+
+      Keep each paragraph to 2-3 sentences maximum. Be encouraging and specific. Use double line breaks between paragraphs.
+    `;
+
+    try {
+      const result = await InvokeLLM({ prompt });
+      // Ensure proper paragraph spacing
+      const formattedResult = result.replace(/\n\n/g, '\n\n').replace(/\*\*(.*?)\*\*/g, '**$1**');
+      setSummary(formattedResult);
+    } catch (e) {
+      console.error("Failed to summarize role:", e);
+      setSummary("Sorry, the AI summary service is currently unavailable. Please try again later.");
+    } finally {
+      setIsSummarizing(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white">
+        <CardContent className="p-8">
+          <div className="text-center">
+            <div className="animate-spin w-16 h-16 border-8 border-black border-t-white rounded-full mx-auto mb-4"></div>
+            <p className="font-black text-xl">LOADING AGGREGATE DATA...</p>
+            <p className="font-bold text-gray-600 mt-2">This may take a moment due to high demand</p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white">
+        <CardHeader className="bg-red-500 text-white p-6 border-b-4 border-black">
+          <h3 className="text-2xl font-black transform -skew-x-1">ERROR LOADING DATA</h3>
+        </CardHeader>
+        <CardContent className="p-8">
+          <div className="text-center space-y-4">
+            <p className="font-black text-xl text-red-700">{error}</p>
+            <button
+              onClick={() => loadAggregateData()}
+              disabled={loading}
+              className="px-6 py-3 bg-red-500 text-white font-black border-4 border-black
+                       shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]
+                       transform hover:-translate-x-1 hover:-translate-y-1 disabled:opacity-50"
+            >
+              {loading ? "RETRYING..." : "RETRY"}
+            </button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (!aggregateData || !aggregateData.companies?.length) {
+    return (
+      <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white">
+        <CardHeader className="bg-black text-white p-6 border-b-4 border-black">
+          <div className="flex items-center justify-between">
+            <h3 className="text-2xl font-black transform -skew-x-1">COMPANY BUBBLE CHART</h3>
+            <button
+              onClick={() => loadAggregateData()}
+              disabled={loading}
+              className="flex items-center gap-2 px-3 py-2 bg-yellow-400 text-black font-black border-4 border-black
+                       hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1
+                       disabled:opacity-50"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              REFRESH
+            </button>
+          </div>
+        </CardHeader>
+        <CardContent className="p-8">
+          <div className="text-center space-y-3">
+            <p className="font-black text-xl">No published aggregate yet.</p>
+            <p className="font-bold text-gray-700">
+              Approve at least one resume and click <span className="underline">Recompute Aggregate</span> in Admin → Publish.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const maxCount = Math.max(...aggregateData.companies.map((c) => c.count), 1);
+  
+  // Filter companies based on search term
+  const filteredCompanies = aggregateData.companies.filter(company =>
+    company.name.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white">
+        <CardHeader className="bg-black text-white p-6 border-b-4 border-black">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-2xl font-black transform -skew-x-1">COMPANY BUBBLE CHART</h3>
+              <p className="font-bold text-yellow-400">
+                {aggregateData?.resume_count || 0} RESUMES ANALYZED
+                {aggregateData?.is_demo && " (DEMO DATA)"}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => loadAggregateData()}
+                disabled={loading}
+                className="flex items-center gap-2 px-3 py-2 bg-yellow-400 text-black font-black border-4 border-black
+                         hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1
+                         disabled:opacity-50"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                REFRESH
+              </button>
+              <Building2 className="w-8 h-8 text-blue-400" />
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-8">
+          {/* Search Bar */}
+          <div className="mb-6">
+            <div className="relative max-w-md mx-auto">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+              <Input
+                placeholder="Search companies..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-10 font-bold border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]
+                         focus:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transform focus:-translate-x-1 focus:-translate-y-1"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-6 justify-center min-h-[400px] items-center">
+            {filteredCompanies.length === 0 && searchTerm ? (
+              <div className="text-center">
+                <p className="font-black text-xl text-gray-500">NO COMPANIES FOUND</p>
+                <p className="font-bold text-gray-400">Try a different search term</p>
+              </div>
+            ) : (
+              filteredCompanies.map((company, index) => {
+                const size = getBubbleSize(company.count, maxCount);
+                const colorClass = getBubbleColor(index);
+                const isSelected = selectedCompany?.name === company.name;
+                const radius = size / 2;
+                const textRadius = radius - 15; // Text path radius, closer to edge
+
+                return (
+                  <div
+                    key={company.name}
+                    className="relative cursor-pointer transform hover:-translate-x-1 hover:-translate-y-1 transition-transform"
+                    style={{ width: `${size}px`, height: `${size}px` }}
+                    onClick={() => handleCompanyClick(company)}
+                  >
+                    {/* Background Circle */}
+                    <div
+                      className={`${colorClass} border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] hover:shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] ${isSelected ? "ring-8 ring-black" : ""}`}
+                      style={{ width: `${size}px`, height: `${size}px`, borderRadius: "50%" }}
+                    />
+                    
+                    {/* Center Content */}
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-white pointer-events-none">
+                      <div className="font-bold text-3xl">{company.count}</div>
+                      <div className="font-bold text-sm">RESUMES</div>
+                    </div>
+
+                    {/* Curved Text */}
+                    <svg
+                      className="absolute inset-0 pointer-events-none"
+                      width={size}
+                      height={size}
+                      viewBox={`0 0 ${size} ${size}`}
+                    >
+                      <defs>
+                        <path
+                          id={`circle-${company.name}-${index}`}
+                          d={`M ${radius} ${radius - textRadius} A ${textRadius} ${textRadius} 0 1 1 ${radius - 0.1} ${radius - textRadius}`}
+                        />
+                      </defs>
+                      <text className="fill-white font-black text-sm tracking-wider" textAnchor="middle">
+                        <textPath 
+                          href={`#circle-${company.name}-${index}`}
+                          startOffset="25%"
+                        >
+                          {company.name.toUpperCase()}
+                        </textPath>
+                      </text>
+                    </svg>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {selectedCompany && (
+        <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white transform -rotate-1">
+          <CardHeader className="bg-yellow-400 text-black p-6 border-b-4 border-black">
+            <h3 className="text-2xl font-black">{selectedCompany.name.toUpperCase()} BREAKDOWN</h3>
+          </CardHeader>
+          <CardContent className="relative p-6 space-y-6">
+             {selectedCompany && ( // Conditional rendering for the mascot image
+              <img
+                src="https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/68d83b3e45d1a8c804ddc615/725d1270e_ohhh.png"
+                alt="Surprised Mascot"
+                className="absolute -right-12 top-48 w-40 h-auto z-10 hidden lg:block pointer-events-none"
+              />
+            )}
+            <div className="bg-white p-4 border-4 border-black">
+              <div className="flex items-center gap-2 mb-3">
+                <Filter className="w-5 h-5" />
+                <span className="font-black">SELECT ROLE</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(selectedCompany.roles || []).map((role) => (
+                  <button
+                    key={role.title}
+                    onClick={() => setSelectedRole(role.title)}
+                    className={`px-3 py-2 font-black border-4 border-black shadow-[3px_3px_0px_rgba(0,0,0,1)] ${
+                      selectedRole === role.title ? "bg-black text-yellow-400" : "bg-yellow-200 text-black"
+                    }`}
+                  >
+                    {role.title} ({role.count})
+                  </button>
+                ))}
+                {!!selectedRole && (
+                  <button
+                    onClick={() => setSelectedRole(null)}
+                    className="px-3 py-2 font-black border-4 border-black shadow-[3px_3px_0px_rgba(0,0,0,1)] bg-gray-200"
+                  >
+                    CLEAR ROLE
+                  </button>
+                )}
+              </div>
+              <p className="mt-2 text-sm font-bold text-gray-700">
+                {selectedRole
+                  ? `Showing skills for ${selectedRole} @ ${selectedCompany.name}`
+                  : `Showing top skills across all roles @ ${selectedCompany.name}`}
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-3 gap-6">
+              <div className="bg-blue-100 p-4 border-4 border-black transform rotate-1">
+                <h4 className="font-black text-lg mb-3 flex items-center gap-2">
+                  <Users className="w-5 h-5" />
+                  TOP ROLES
+                </h4>
+                <div className="space-y-2">
+                  {selectedCompany.roles?.map((role, index) => (
+                    <div key={index} className="flex justify-between items-center">
+                      <span className="font-bold">{role.title}</span>
+                      <span className="bg-black text-white px-2 py-1 font-black text-sm">{role.count}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-green-100 p-4 border-4 border-black transform -rotate-1">
+                <h4 className="font-black text-lg mb-3 flex items-center gap-2">
+                  <Code className="w-5 h-5" />
+                  {selectedRole ? "ROLE SKILLS" : "TOP SKILLS"}
+                </h4>
+                <div className="space-y-2">
+                  {roleSkills(selectedCompany, selectedRole).length ? (
+                    roleSkills(selectedCompany, selectedRole).map((s, i) => (
+                      <div key={i} className="flex justify-between items-center">
+                        <span className="font-bold">{s.skill}</span>
+                        <span className="bg-black text-white px-2 py-1 font-black text-sm">{s.count}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-sm font-bold text-gray-700">
+                      {selectedRole ? "No role-specific skills aggregated yet." : "No skills available."}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-red-100 p-4 border-4 border-black transform rotate-1">
+                <h4 className="font-black text-lg mb-3 flex items-center gap-2">
+                  <ChevronRight className="w-5 h-5" />
+                  SAMPLE PROJECTS
+                </h4>
+                <div className="space-y-2">
+                  {selectedCompany.sample_projects?.map((project, index) => (
+                    <div key={index} className="bg-white p-2 border-2 border-black text-sm font-bold">
+                      {project}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6">
+              <button
+                onClick={handleSummarizeRole}
+                disabled={isSummarizing}
+                className="bg-purple-500 text-white font-black px-4 py-3 border-4 border-black
+                          shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1
+                          disabled:opacity-50 disabled:bg-purple-300"
+              >
+                <div className="flex items-center gap-2">
+                  {isSummarizing ? (
+                     <div className="animate-spin w-5 h-5 border-4 border-white border-t-purple-500 rounded-full"></div>
+                  ) : (
+                    <Zap className="w-5 h-5" />
+                  )}
+                  {isSummarizing ? "GEMINI IS THINKING..." : "SUMMARIZE ROLE WITH GEMINI (BETA)"}
+                </div>
+              </button>
+            </div>
+            {summary && (
+              <div className="mt-6 bg-purple-100 p-6 border-4 border-black transform rotate-1">
+                <h4 className="font-black text-lg mb-3 flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-purple-600"/>
+                  AI-POWERED INSIGHTS
+                </h4>
+                <div className="prose prose-sm max-w-none prose-p:font-bold prose-p:text-gray-800">
+                   <ReactMarkdown>{summary}</ReactMarkdown>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

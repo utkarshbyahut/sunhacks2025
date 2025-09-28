@@ -1,0 +1,583 @@
+
+
+// PublishPanel
+
+import React, { useState, useEffect, useCallback } from "react";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Resume } from "@/entities/Resume";
+import { Aggregate } from "@/entities/Aggregate";
+import { Database, RefreshCw, History, Zap, Trash2, AlertTriangle } from "lucide-react";
+
+export default function PublishPanel({ onPublishComplete, refreshTrigger }) {
+  const [aggregates, setAggregates] = useState([]);
+  const [currentVersion, setCurrentVersion] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [recomputing, setRecomputing] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [deleting, setDeleting] = useState(null);
+  const [error, setError] = useState(null);
+
+  const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+  const loadAggregates = useCallback(async (retryCount = 0) => {
+    if (retryCount === 0) setLoading(true);
+    setError(null);
+    
+    try {
+      const data = await Aggregate.list("-created_date");
+      setAggregates(data);
+      const current = data.find(a => a.is_current);
+      setCurrentVersion(current);
+    } catch (error) {
+      console.error("Failed to load aggregates:", error);
+      
+      const errorMessage = error.message?.toLowerCase() || "";
+      const isRetryable = errorMessage.includes('429') || 
+                          errorMessage.includes('rate limit') || 
+                          errorMessage.includes('timeout') || 
+                          errorMessage.includes('500') || 
+                          errorMessage.includes('504') ||
+                          errorMessage.includes('544');
+
+      if (isRetryable && retryCount < 3) {
+        const delay = Math.pow(2, retryCount) * 1000; // Exponential backoff
+        console.log(`Retryable error, retrying in ${delay}ms...`);
+        await sleep(delay);
+        return loadAggregates(retryCount + 1);
+      } else if (isRetryable) {
+        setError("Rate limit exceeded. Please wait a moment and try again.");
+      } else {
+        setError("Failed to load aggregates. Please try again.");
+      }
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    loadAggregates();
+  }, [loadAggregates, refreshTrigger]);
+
+  const broadcastUpdate = () => {
+    try {
+      // For cross-tab communication
+      localStorage.setItem("aggregate:updated", String(Date.now()));
+      localStorage.removeItem("aggregate:updated"); // Trigger the event
+      
+      // For same-tab communication
+      window.dispatchEvent(new CustomEvent("aggregateUpdated"));
+    } catch (error) {
+      console.error("Failed to broadcast update:", error);
+    }
+  };
+
+  const recomputeAggregate = async () => {
+    setRecomputing(true);
+    try {
+      const approvedResumes = await Resume.filter({ status: "approved" });
+      console.log("Approved resumes found:", approvedResumes.length);
+      
+      if (approvedResumes.length === 0) {
+        alert("No approved resumes to aggregate!");
+        setRecomputing(false);
+        return;
+      }
+
+      const companyMap = new Map();
+      const skillsMap = new Map();
+
+      approvedResumes.forEach((resume) => {
+        console.log("Processing resume:", resume.filename, "Companies:", resume.companies);
+        
+        (resume.companies || [])
+          .map(c => c.trim())
+          .filter(Boolean)
+          .forEach((company) => {
+            if (!companyMap.has(company)) {
+              companyMap.set(company, {
+                name: company,
+                count: 0,
+                roles: new Map(),
+                skills: new Map(),
+                roleSkills: new Map(),
+                projects: new Set(),
+              });
+            }
+            const c = companyMap.get(company);
+            c.count++;
+
+            (resume.roles || []).forEach((r) => c.roles.set(r, (c.roles.get(r) || 0) + 1));
+            (resume.skills || []).forEach((sk) => {
+              c.skills.set(sk, (c.skills.get(sk) || 0) + 1);
+              skillsMap.set(sk, (skillsMap.get(sk) || 0) + 1);
+            });
+            (resume.projects || []).forEach((p) => c.projects.add(p));
+
+            const expRoles =
+              Array.isArray(resume.experiences)
+                ? resume.experiences
+                    .filter((e) => e?.company?.trim().toLowerCase() === company.toLowerCase())
+                    .map((e) => e?.title)
+                    .filter(Boolean)
+                : [];
+
+            const rolesForThis = expRoles.length ? expRoles : (resume.roles || []);
+            rolesForThis.forEach((title) => {
+              if (!c.roleSkills.has(title)) c.roleSkills.set(title, new Map());
+              const rs = c.roleSkills.get(title);
+              (resume.skills || []).forEach((sk) => rs.set(sk, (rs.get(sk) || 0) + 1));
+            });
+          });
+      });
+
+      console.log("Company map size:", companyMap.size);
+
+      const companies = Array.from(companyMap.values())
+        .map((c) => {
+          const roles = Array.from(c.roles.entries())
+            .map(([title, count]) => ({ title, count }))
+            .sort((a, b) => b.count - a.count);
+
+          const top_skills = Array.from(c.skills.entries())
+            .map(([skill, count]) => ({ skill, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 10);
+
+          const role_skills = {};
+          for (const [title, m] of c.roleSkills.entries()) {
+            role_skills[title] = Array.from(m.entries())
+              .map(([skill, count]) => ({ skill, count }))
+              .sort((a, b) => b.count - a.count)
+              .slice(0, 15);
+          }
+
+          return {
+            name: c.name,
+            count: c.count,
+            roles,
+            top_skills,
+            role_skills,
+            sample_projects: Array.from(c.projects).slice(0, 5),
+          };
+        })
+        .sort((a, b) => b.count - a.count);
+
+      console.log("Final companies data:", companies);
+
+      if (!companies.length) {
+        alert("No company data found in approved resumes. Ensure at least one resume has a company name.");
+        setRecomputing(false);
+        return;
+      }
+
+      const top_skills_global = Array.from(skillsMap.entries())
+        .map(([skill, count]) => ({ skill, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 20);
+
+      if (currentVersion) {
+        await Aggregate.update(currentVersion.id, { is_current: false });
+      }
+
+      const newVersion = `v${aggregates.length + 1}`;
+      const newAggregate = await Aggregate.create({
+        version: newVersion,
+        is_current: true,
+        resume_count: approvedResumes.length,
+        companies,
+        top_skills_global,
+        is_demo: false,
+      });
+
+      console.log("Created new aggregate:", newAggregate);
+
+      await loadAggregates();
+      broadcastUpdate();
+
+      if (onPublishComplete) onPublishComplete();
+    } catch (error) {
+      console.error("Failed to recompute aggregate:", error);
+      alert("Failed to recompute aggregate: " + error.message);
+    }
+    setRecomputing(false);
+  };
+
+  const rollbackToVersion = async (aggregateId) => {
+    try {
+      if (currentVersion) {
+        await Aggregate.update(currentVersion.id, { is_current: false });
+      }
+      await Aggregate.update(aggregateId, { is_current: true });
+      await loadAggregates();
+      broadcastUpdate();
+      if (onPublishComplete) onPublishComplete();
+    } catch (error) {
+      console.error("Failed to rollback:", error);
+    }
+  };
+
+  const loadDemoDataset = async () => {
+    setLoadingDemo(true);
+    try {
+      // Mark current as not current
+      if (currentVersion) {
+        await Aggregate.update(currentVersion.id, { is_current: false });
+      }
+
+      // Create demo aggregate with updated data
+      await Aggregate.create({
+        version: "demo-" + Date.now(),
+        is_current: true,
+        is_demo: true,
+        resume_count: 247,
+        companies: [
+          {
+            name: "Amazon",
+            count: 34,
+            roles: [
+              { title: "Software Engineer Intern", count: 18 },
+              { title: "Backend Engineer Intern", count: 9 },
+              { title: "Data Engineer Intern", count: 7 }
+            ],
+            top_skills: [
+              { skill: "java", count: 20 },
+              { skill: "aws", count: 24 },
+              { skill: "dynamodb", count: 10 }
+            ],
+            role_skills: {
+              "Software Engineer Intern": [
+                { skill: "java", count: 15 },
+                { skill: "aws", count: 12 }
+              ]
+            },
+            sample_projects: [
+              "Event-driven order service",
+              "Lambda ETL for clickstream",
+              "Latency SLO dashboard"
+            ]
+          },
+          {
+            name: "General Dynamics",
+            count: 21,
+            roles: [
+              { title: "Software Engineer Intern", count: 11 },
+              { title: "Systems Engineer Intern", count: 6 },
+              { title: "Cybersecurity Intern", count: 4 }
+            ],
+            top_skills: [
+              { skill: "c++", count: 12 },
+              { skill: "linux", count: 10 },
+              { skill: "python", count: 9 }
+            ],
+            role_skills: {
+              "Software Engineer Intern": [
+                { skill: "c++", count: 8 },
+                { skill: "python", count: 6 }
+              ]
+            },
+            sample_projects: [
+              "Telemetry pipeline in C++",
+              "CAN bus tooling",
+              "Static analysis automation"
+            ]
+          },
+          {
+            name: "State Farm",
+            count: 19,
+            roles: [
+              { title: "Software Engineer Intern", count: 10 },
+              { title: "Data Science Intern", count: 6 },
+              { title: "Cloud Engineer Intern", count: 3 }
+            ],
+            top_skills: [
+              { skill: "python", count: 12 },
+              { skill: "sql", count: 10 },
+              { skill: "gcp", count: 7 }
+            ],
+            role_skills: {
+              "Software Engineer Intern": [
+                { skill: "python", count: 8 },
+                { skill: "sql", count: 7 }
+              ]
+            },
+            sample_projects: [
+              "Claims NLP classification",
+              "GCP dataflow jobs",
+              "Policy quoting microservice"
+            ]
+          },
+          {
+            name: "Base44",
+            count: 12,
+            roles: [
+              { title: "Frontend Engineer Intern", count: 6 },
+              { title: "Full-Stack Engineer Intern", count: 4 },
+              { title: "Developer Advocate Intern", count: 2 }
+            ],
+            top_skills: [
+              { skill: "react", count: 8 },
+              { skill: "node", count: 6 },
+              { skill: "tailwind", count: 6 }
+            ],
+            role_skills: {
+              "Frontend Engineer Intern": [
+                { skill: "react", count: 6 },
+                { skill: "tailwind", count: 5 }
+              ]
+            },
+            sample_projects: [
+              "Neo-brutalist UI kit",
+              "FastAPI + React scaffold",
+              "Deploy automation on Base44"
+            ]
+          }
+        ],
+        top_skills_global: [
+          { skill: "JavaScript", count: 85 },
+          { skill: "Python", count: 78 },
+          { skill: "Java", count: 65 },
+          { skill: "React", count: 58 },
+          { skill: "AWS", count: 55 }
+        ]
+      });
+
+      await loadAggregates();
+      broadcastUpdate();
+      if (onPublishComplete) onPublishComplete();
+    } catch (error) {
+      console.error("Failed to load demo dataset:", error);
+    }
+    setLoadingDemo(false);
+  };
+
+  const handleDeleteVersion = async (aggregateId) => {
+    if (!window.confirm("Delete this version permanently? This action is irreversible.")) {
+      return;
+    }
+    setDeleting(aggregateId);
+    try {
+      await Aggregate.delete(aggregateId);
+      await loadAggregates();
+      broadcastUpdate();
+      if (onPublishComplete) onPublishComplete();
+    } catch (error) {
+      console.error("Failed to delete version:", error);
+      alert(`Failed to delete version: ${error.message}`);
+    }
+    setDeleting(null);
+  };
+
+  const handlePurgeDatabase = async () => {
+    // Using prompt for a specific string to prevent accidental deletion
+    const confirmation = window.prompt('To confirm, type "PURGE" in all caps.');
+    if (confirmation !== "PURGE") {
+      alert("Purge cancelled.");
+      return;
+    }
+    setPurging(true);
+    setError(null);
+    try {
+      // Delete all aggregates first to prevent dangling refs (if any)
+      console.log("Deleting all aggregates...");
+      let aggregatesToDelete;
+      do {
+        aggregatesToDelete = await Aggregate.list(null, 100); // Fetch in batches
+        if (aggregatesToDelete.length > 0) {
+          await Promise.all(aggregatesToDelete.map(a => Aggregate.delete(a.id)));
+          console.log(`Deleted ${aggregatesToDelete.length} aggregates.`);
+        }
+      } while (aggregatesToDelete.length > 0);
+
+
+      // Delete all resumes
+      console.log("Deleting all resumes...");
+      let resumesToDelete;
+      do {
+        resumesToDelete = await Resume.list(null, 100); // Fetch in batches
+        if (resumesToDelete.length > 0) {
+          await Promise.all(resumesToDelete.map(r => Resume.delete(r.id)));
+          console.log(`Deleted ${resumesToDelete.length} resumes.`);
+        }
+      } while (resumesToDelete.length > 0);
+      
+      await loadAggregates(); // Reload to show empty state
+      broadcastUpdate();
+      if (onPublishComplete) onPublishComplete();
+      alert("Database purged successfully.");
+
+    } catch (error) {
+      console.error("Failed to purge database:", error);
+      setError("Failed to purge database. Check console for details.");
+      alert(`An error occurred during purge: ${error.message}`);
+    }
+    setPurging(false);
+  };
+
+
+  if (error) {
+    return (
+      <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white">
+        <CardHeader className="bg-red-500 text-white p-6 border-b-4 border-black">
+          <h3 className="text-2xl font-black transform -skew-x-1">ERROR LOADING PANEL</h3>
+        </CardHeader>
+        <CardContent className="p-8">
+          <div className="text-center space-y-4">
+            <p className="font-bold text-red-600">{error}</p>
+            <Button
+              onClick={() => loadAggregates()}
+              className="bg-red-500 hover:bg-red-600 text-white font-black border-4 border-black 
+                       shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]
+                       transform hover:-translate-x-1 hover:-translate-y-1"
+            >
+              RETRY
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] bg-white">
+      <CardHeader className="bg-purple-500 text-white p-6 border-b-4 border-black">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-2xl font-black transform -skew-x-1">
+              PUBLISH CONTROL
+            </h3>
+            <p className="font-bold text-purple-100">
+              AGGREGATE • VERSION • ROLLBACK
+            </p>
+          </div>
+          <Database className="w-8 h-8" />
+        </div>
+      </CardHeader>
+      <CardContent className="p-6 space-y-6">
+        {/* Recompute Button */}
+        <div className="space-y-3">
+          <Button
+            onClick={recomputeAggregate}
+            disabled={recomputing}
+            className="w-full bg-green-500 hover:bg-green-600 text-white font-black text-xl py-4 
+                     border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]
+                     hover:shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1
+                     disabled:opacity-50"
+          >
+            <RefreshCw className={`w-6 h-6 mr-2 ${recomputing ? "animate-spin" : ""}`} />
+            {recomputing ? "RECOMPUTING..." : "RECOMPUTE AGGREGATE"}
+          </Button>
+          
+          <Button
+            onClick={loadDemoDataset}
+            disabled={loadingDemo}
+            className="w-full bg-yellow-500 hover:bg-yellow-600 text-black font-black text-lg py-3 
+                     border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]
+                     hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1"
+          >
+            <Zap className="w-5 h-5 mr-2" />
+            {loadingDemo ? "LOADING..." : "LOAD DEMO DATASET"}
+          </Button>
+        </div>
+
+        {/* Version History */}
+        <div>
+          <div className="flex items-center gap-2 mb-4">
+            <History className="w-5 h-5" />
+            <h4 className="font-black text-lg">VERSION HISTORY</h4>
+          </div>
+          
+          {loading ? (
+            <div className="text-center py-8">
+              <div className="animate-spin w-12 h-12 border-4 border-black border-t-white rounded-full mx-auto mb-2"></div>
+              <p className="font-bold">Loading versions...</p>
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-64 overflow-y-auto">
+              {aggregates.map((aggregate) => (
+                <div
+                  key={aggregate.id}
+                  className={`p-4 border-4 border-black ${
+                    aggregate.is_current ? "bg-green-100" : "bg-gray-50"
+                  } transform hover:rotate-1 transition-transform`}
+                >
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-black">{aggregate.version}</span>
+                        {aggregate.is_current && (
+                          <Badge className="bg-green-500 text-white border-2 border-black font-bold">
+                            CURRENT
+                          </Badge>
+                        )}
+                        {aggregate.is_demo && (
+                          <Badge className="bg-yellow-500 text-black border-2 border-black font-bold">
+                            DEMO
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="font-bold text-sm text-gray-600">
+                        {aggregate.resume_count} resumes • {aggregate.companies?.length || 0} companies
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      {!aggregate.is_current && (
+                        <Button
+                          onClick={() => rollbackToVersion(aggregate.id)}
+                          size="sm"
+                          className="bg-blue-500 hover:bg-blue-600 text-white font-black border-2 border-black
+                                   shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]"
+                        >
+                          ROLLBACK
+                        </Button>
+                      )}
+                      <Button
+                        onClick={() => handleDeleteVersion(aggregate.id)}
+                        disabled={deleting === aggregate.id || aggregate.is_current}
+                        size="sm"
+                        variant="destructive"
+                        className="bg-red-500 hover:bg-red-600 text-white font-black border-2 border-black
+                                 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]"
+                      >
+                        <Trash2 className="w-4 h-4 mr-1" />
+                        {deleting === aggregate.id ? "DELETING..." : "DELETE"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {aggregates.length === 0 && (
+                <div className="text-center py-8 text-gray-500">
+                  <p className="font-bold">No versions yet</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Purge Database Section */}
+        <div className="mt-8 pt-6 border-t-4 border-dashed border-red-500">
+          <h4 className="font-black text-lg text-red-600 mb-3 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5" />
+            DANGER ZONE
+          </h4>
+          <p className="text-sm font-bold text-gray-700 mb-4">
+            This will permanently delete ALL resumes and ALL aggregate versions from the database. This action is irreversible.
+          </p>
+          <Button
+            onClick={handlePurgeDatabase}
+            disabled={purging}
+            variant="destructive"
+            className="w-full bg-red-600 hover:bg-red-700 text-white font-black text-lg py-3 
+                     border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]
+                     hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1"
+          >
+            <Trash2 className={`w-5 h-5 mr-2 ${purging ? "animate-spin" : ""}`} />
+            {purging ? "PURGING DATABASE..." : "PURGE ENTIRE DATABASE"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

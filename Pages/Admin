@@ -1,0 +1,169 @@
+
+// Admin
+
+import React, { useState, useEffect } from "react";
+import { User } from "@/entities/User";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import ReviewQueue from "../components/admin/ReviewQueue";
+import PublishPanel from "../components/admin/PublishPanel";
+import PurgeRequestQueue from "../components/admin/PurgeRequestQueue";
+import { Shield, AlertTriangle, LogIn } from "lucide-react";
+
+export default function Admin() {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+
+  useEffect(() => {
+    const checkUser = async () => {
+      try {
+        const currentUser = await User.me();
+        setUser(currentUser);
+      } catch (error) {
+        setUser(null); // Not logged in
+      } finally {
+        setLoading(false);
+      }
+    };
+    checkUser();
+  }, []);
+  
+  const handleReviewComplete = () => {
+    setRefreshTrigger(prev => prev + 1);
+  };
+
+  const handlePublishComplete = () => {
+    setRefreshTrigger(prev => prev + 1);
+  };
+  
+  if (loading) {
+    return (
+      <div className="max-w-7xl mx-auto p-6 text-center">
+        <div className="animate-spin w-16 h-16 border-8 border-black border-t-white rounded-full mx-auto mb-4"></div>
+        <p className="font-black text-xl">CHECKING AUTHENTICATION...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="max-w-7xl mx-auto p-6 text-center space-y-8">
+        <h1 className="text-4xl md:text-6xl font-black transform skew-x-2">
+          ADMIN LOGIN REQUIRED
+        </h1>
+        <Card className="border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] bg-yellow-100 max-w-lg mx-auto">
+          <CardContent className="p-8">
+            <p className="font-bold text-lg mb-4">You must be logged in to access the admin panel.</p>
+            <Button
+              onClick={() => User.login()}
+              className="w-full bg-red-500 hover:bg-red-600 text-white font-black text-xl py-6 
+                       border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]
+                       hover:shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] transform hover:-translate-x-1 hover:-translate-y-1"
+            >
+              <LogIn className="w-6 h-6 mr-2" />
+              LOGIN WITH AUTH0
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (user.role !== 'admin') {
+    return (
+      <div className="max-w-7xl mx-auto p-6 text-center space-y-8">
+        <h1 className="text-4xl md:text-6xl font-black transform skew-x-2 text-red-500">
+          ACCESS DENIED
+        </h1>
+        <Card className="border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] bg-red-100 max-w-lg mx-auto">
+          <CardContent className="p-8">
+            <p className="font-bold text-lg">You do not have permission to view this page.</p>
+            <p className="font-medium text-gray-700">This area is restricted to administrators only.</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto p-6 space-y-8">
+      {/* Header */}
+      <div className="text-center space-y-4">
+        <h1 className="text-4xl md:text-6xl font-black transform skew-x-2">
+          ADMIN CONTROL CENTER
+        </h1>
+        <p className="font-bold text-gray-700">
+          Logged in as: {user.email}
+        </p>
+      </div>
+
+      {/* Auth Notice */}
+      <Card className="border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] bg-orange-100 transform -rotate-1">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-3">
+            <Shield className="w-8 h-8 text-blue-600" />
+            <div>
+              <h3 className="font-black text-lg">AUTHENTICATED AS ADMIN</h3>
+              <p className="font-bold text-gray-700">
+                You have full access to all controls.
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid lg:grid-cols-2 gap-8">
+        {/* Review Queue */}
+        <div>
+          <ReviewQueue onReviewComplete={handleReviewComplete} refreshTrigger={refreshTrigger} />
+        </div>
+
+        {/* Publish Panel */}
+        <div>
+          <PublishPanel onPublishComplete={handlePublishComplete} refreshTrigger={refreshTrigger} />
+        </div>
+      </div>
+
+      {/* Purge Request Queue */}
+      <div>
+        <PurgeRequestQueue refreshTrigger={refreshTrigger} />
+      </div>
+
+      {/* API Integration Status */}
+      <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] bg-purple-100 transform rotate-1">
+          <CardContent className="p-6 text-center">
+            <h4 className="font-black text-lg mb-2">GEMINI API</h4>
+            <p className="font-bold text-sm text-gray-600">Role summarization ready</p>
+            <div className="w-4 h-4 bg-green-500 rounded-full mx-auto mt-2 border-2 border-black"></div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] bg-orange-100 transform -rotate-1">
+          <CardContent className="p-6 text-center">
+            <h4 className="font-black text-lg mb-2">CLOUDFLARE</h4>
+            <p className="font-bold text-sm text-gray-600">Workers AI parsing ready</p>
+            <div className="w-4 h-4 bg-green-500 rounded-full mx-auto mt-2 border-2 border-black"></div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] bg-green-100 transform rotate-2">
+          <CardContent className="p-6 text-center">
+            <h4 className="font-black text-lg mb-2">MONGODB</h4>
+            <p className="font-bold text-sm text-gray-600">Atlas connection ready</p>
+            <div className="w-4 h-4 bg-yellow-500 rounded-full mx-auto mt-2 border-2 border-black"></div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] bg-blue-100 transform -rotate-2">
+          <CardContent className="p-6 text-center">
+            <h4 className="font-black text-lg mb-2">AUTH0</h4>
+            <p className="font-bold text-sm text-gray-600">Security integration active</p>
+            <div className="w-4 h-4 bg-green-500 rounded-full mx-auto mt-2 border-2 border-black"></div>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

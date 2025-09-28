@@ -1,0 +1,95 @@
+{
+  "name": "Resume",
+  "type": "object",
+  "properties": {
+    "filename": {
+      "type": "string",
+      "description": "Original filename of uploaded resume"
+    },
+    "file_url": {
+      "type": "string",
+      "description": "URL to the uploaded PDF file"
+    },
+    "word_count": {
+      "type": "number",
+      "description": "Total words in resume"
+    },
+    "consent_given": {
+      "type": "boolean",
+      "description": "User consented to data processing"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected"
+      ],
+      "default": "pending",
+      "description": "Review status"
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Parsing flags and warnings"
+    },
+    "companies": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Extracted company names"
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Extracted job titles"
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Extracted technical skills"
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Extracted project descriptions"
+    },
+    "experiences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "company_raw": {
+            "type": "string"
+          },
+          "company": {
+            "type": "string"
+          },
+          "title_raw": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "dates": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Structured work experience data"
+    }
+  },
+  "required": [
+    "filename",
+    "consent_given"
+  ]
+}

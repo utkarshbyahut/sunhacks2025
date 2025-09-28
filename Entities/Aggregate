@@ -1,0 +1,109 @@
+{
+  "name": "Aggregate",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "description": "Version identifier (e.g., v1, v2)"
+    },
+    "is_current": {
+      "type": "boolean",
+      "default": false,
+      "description": "Is this the current published version"
+    },
+    "resume_count": {
+      "type": "number",
+      "description": "Total resumes processed"
+    },
+    "companies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "number"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "top_skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skill": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "role_skills": {
+            "type": "object",
+            "description": "Map of role title -> array of { skill, count } for that role within the company",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "skill": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          },
+          "sample_projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "description": "Company aggregated data"
+    },
+    "top_skills_global": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "skill": {
+            "type": "string"
+          },
+          "count": {
+            "type": "number"
+          }
+        }
+      },
+      "description": "Global skill counts"
+    },
+    "is_demo": {
+      "type": "boolean",
+      "default": false,
+      "description": "Is this demo data"
+    }
+  },
+  "required": [
+    "version"
+  ]
+}

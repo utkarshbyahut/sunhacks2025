@@ -1,0 +1,125 @@
+
+// Dashboard
+
+import React, { useState } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import ConsentUploader from "../components/upload/ConsentUploader";
+import BubbleChart from "../components/charts/BubbleChart";
+import { Link } from "react-router-dom";
+import { createPageUrl } from "@/utils";
+
+export default function Dashboard() {
+  const [refreshChart, setRefreshChart] = useState(0);
+  const [isCompanySelected, setIsCompanySelected] = useState(false);
+
+  const handleUploadComplete = (resume) => {
+    // Trigger chart refresh
+    setRefreshChart(prev => prev + 1);
+  };
+  
+  const handleCompanySelected = () => {
+    setIsCompanySelected(true);
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto p-6 space-y-8">
+      {/* Hero Section */}
+      <div className="text-center space-y-4">
+        <h1 className="text-4xl md:text-6xl font-black transform -skew-x-2">
+          TECH RESUME ANALYTICS
+        </h1>
+        <p className="text-xl font-bold text-gray-700 max-w-3xl mx-auto">
+          Discover industry insights • See where you fit in the tech ecosystem • 
+          Help build the most comprehensive anonymous tech resume dataset
+        </p>
+      </div>
+
+      <div className="grid lg:grid-cols-3 gap-8">
+        {/* Left Panel - Chart */}
+        <div className="lg:col-span-2">
+          <BubbleChart refreshTrigger={refreshChart} onCompanySelect={handleCompanySelected} />
+        </div>
+
+        {/* Right Panel - How It Works + Upload */}
+        <div className="lg:col-span-1 space-y-6">
+          {/* How It Works */}
+          <Card className="border-4 border-black shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] bg-blue-100 transform -rotate-1">
+            <CardContent className="p-6">
+              <h3 className="font-black text-lg mb-3 transform skew-x-1">
+                WOULD YOU LIKE TO MAKE AN ANONYMOUS CONTRIBUTION TO THE DATASET?
+              </h3>
+              <ol className="space-y-3 font-bold">
+                <li className="flex items-start gap-2">
+                  <span className="bg-black text-white w-6 h-6 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0">1</span>
+                  Give consent for processing
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="bg-black text-white w-6 h-6 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0">2</span>
+                  Upload your tech resume (PDF)
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="bg-black text-white w-6 h-6 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0">3</span>
+                  We extract companies, roles, skills
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="bg-black text-white w-6 h-6 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0">4</span>
+                  Your data goes to human review
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="bg-black text-white w-6 h-6 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0">5</span>
+                  Personal data deleted, only anonymous stats kept
+                </li>
+              </ol>
+              <div className="mt-4 pt-4 border-t-4 border-dashed border-black">
+                <p className="font-bold text-sm">
+                  Need to remove your data? You can submit a 
+                  <Link to={createPageUrl("Purge")} className="underline text-blue-600 hover:text-red-600"> purge request here</Link>.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Upload Component */}
+          <ConsentUploader onUploadComplete={handleUploadComplete} />
+
+          {/* Brady Mascot */}
+          {isCompanySelected && (
+            <div className="text-center pt-8 space-y-4">
+              <img 
+                src="https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/68d83b3e45d1a8c804ddc615/57f304733_oooom.png"
+                alt="Brady uses ACM ResumeAtlas to get an edge. And you?"
+                className="mx-auto w-full max-w-[280px] h-auto drop-shadow-[8px_8px_0px_rgba(0,0,0,0.7)]"
+              />
+              <p className="font-black text-2xl text-center transform -skew-x-2 leading-tight">
+                Brady uses ACM ResumeAtlas to get an edge.
+                <br/>
+                And you?
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tech Integration Badges */}
+      <div className="text-center space-y-6">
+        <h2 className="text-2xl font-black transform skew-x-1">
+          POWERED BY CUTTING-EDGE TECH
+        </h2>
+        <div className="flex flex-wrap justify-center gap-4">
+          <div className="bg-purple-500 text-white px-6 py-3 border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform rotate-1">
+            <span className="font-black">GEMINI AI PARSING</span>
+          </div>
+          <div className="bg-orange-500 text-white px-6 py-3 border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform -rotate-1">
+            <span className="font-black">CLOUDFLARE WORKERS</span>
+          </div>
+          <div className="bg-green-600 text-white px-6 py-3 border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform rotate-2">
+            <span className="font-black">MONGODB ATLAS</span>
+          </div>
+          <div className="bg-blue-600 text-white px-6 py-3 border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transform -rotate-2">
+            <span className="font-black">AUTH0 SECURITY</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
